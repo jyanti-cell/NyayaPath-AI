@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Scale, LayoutDashboard, MessageSquareText, FileText,
   Search, ShieldCheck, Settings, Bell, ArrowUpRight,
@@ -152,10 +152,8 @@ const navigation = [
   { name: "Constitution Library", icon: BookOpen }
 ];
 
-// Safely handles JSON and unexpected HTML responses.
 async function readApiResponse(response) {
   const text = await response.text();
-
   let data;
 
   try {
@@ -195,7 +193,12 @@ function App() {
   const [draftError, setDraftError] = useState("");
   const [copyMessage, setCopyMessage] = useState("");
 
-  // Authentication
+  const [complaints, setComplaints] = useState([]);
+  const [complaintLoading, setComplaintLoading] = useState(false);
+  const [complaintSaving, setComplaintSaving] = useState(false);
+  const [complaintMessage, setComplaintMessage] = useState("");
+  const [editingComplaintId, setEditingComplaintId] = useState(null);
+
   const [user, setUser] = useState(() => {
     try {
       return JSON.parse(localStorage.getItem("nyayapath_user")) || null;
@@ -213,12 +216,10 @@ function App() {
   const [authLoading, setAuthLoading] = useState(false);
   const [authError, setAuthError] = useState("");
 
-  // Voice
   const [listening, setListening] = useState(false);
   const [voiceError, setVoiceError] = useState("");
   const recognitionRef = useRef(null);
 
-  // Document
   const [selectedFile, setSelectedFile] = useState(null);
   const [documentResult, setDocumentResult] = useState(null);
   const [documentLoading, setDocumentLoading] = useState(false);
@@ -372,11 +373,7 @@ function App() {
     const recognition = new SpeechRecognition();
     recognitionRef.current = recognition;
 
-    recognition.lang =
-      language === "hi"
-        ? "hi-IN"
-        : "en-IN";
-
+    recognition.lang = language === "hi" ? "hi-IN" : "en-IN";
     recognition.continuous = false;
     recognition.interimResults = true;
 
@@ -406,8 +403,7 @@ function App() {
       setListening(false);
     }
   };
-
-  // LEGAL ISSUE ANALYSIS
+    // LEGAL ISSUE ANALYSIS
   const handleAnalyze = async () => {
     if (!question.trim()) {
       setError("Please describe your legal issue.");
@@ -423,9 +419,7 @@ function App() {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          ...(user?.token
-            ? { Authorization: `Bearer ${user.token}` }
-            : {})
+          ...(user?.token ? { Authorization: `Bearer ${user.token}` } : {})
         },
         body: JSON.stringify({
           description: question.trim(),
@@ -443,7 +437,7 @@ function App() {
     }
   };
 
-  // COMPLAINT DRAFT
+  // COMPLAINT DRAFT GENERATION
   const handleGenerateDraft = async () => {
     if (!draftIssue.trim()) {
       setDraftError("Please enter your complaint details.");
@@ -465,9 +459,7 @@ function App() {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          ...(user?.token
-            ? { Authorization: `Bearer ${user.token}` }
-            : {})
+          ...(user?.token ? { Authorization: `Bearer ${user.token}` } : {})
         },
         body: JSON.stringify({
           name: draftName,
@@ -478,7 +470,42 @@ function App() {
       });
 
       const data = await readApiResponse(response);
-      setDraft(data.draft || data.complaintDraft || "");
+      const generatedDraft = data.draft || data.complaintDraft || "";
+
+      if (!generatedDraft) {
+        throw new Error("The server did not return a complaint draft.");
+      }
+
+      setDraft(generatedDraft);
+
+      if (user?.token) {
+        try {
+          const saveResponse = await fetch(`${API_URL}/api/complaints`, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${user.token}`
+            },
+            body: JSON.stringify({
+              title: draftAuthority.trim() || "New Complaint Draft",
+              issue: draftIssue,
+              authority: draftAuthority,
+              draft: generatedDraft,
+              language
+            })
+          });
+
+          const savedData = await readApiResponse(saveResponse);
+          setComplaints((previous) => [savedData.complaint, ...previous]);
+          setComplaintMessage("Generated complaint saved to your history.");
+        } catch (saveError) {
+          setComplaintMessage(
+            `Draft generated, but auto-save failed: ${saveError.message}`
+          );
+        }
+      } else {
+        setComplaintMessage("Draft generated. Login to save it to your history.");
+      }
     } catch (err) {
       setDraftError(err.message || "Complaint draft generation failed.");
     } finally {
@@ -486,20 +513,148 @@ function App() {
     }
   };
 
+  // COMPLAINT HISTORY
+  const loadComplaints = async () => {
+    if (!user?.token) {
+      setComplaints([]);
+      return;
+    }
+
+    setComplaintLoading(true);
+    setComplaintMessage("");
+
+    try {
+      const response = await fetch(`${API_URL}/api/complaints`, {
+        headers: { Authorization: `Bearer ${user.token}` }
+      });
+
+      const data = await readApiResponse(response);
+      setComplaints(Array.isArray(data.complaints) ? data.complaints : []);
+    } catch (err) {
+      setComplaintMessage(err.message || "Could not load complaint history.");
+    } finally {
+      setComplaintLoading(false);
+    }
+  };
+
+  const saveCurrentComplaint = async () => {
+    if (!user?.token) {
+      setComplaintMessage("Please login to save complaints.");
+      return;
+    }
+
+    if (!draft.trim()) {
+      setComplaintMessage("Generate or enter a complaint draft first.");
+      return;
+    }
+
+    setComplaintSaving(true);
+    setComplaintMessage("");
+
+    try {
+      const response = await fetch(`${API_URL}/api/complaints`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${user.token}`
+        },
+        body: JSON.stringify({
+          title: draftAuthority.trim() || "Saved Complaint Draft",
+          issue: draftIssue,
+          authority: draftAuthority,
+          draft,
+          language
+        })
+      });
+
+      const data = await readApiResponse(response);
+      setComplaints((previous) => [data.complaint, ...previous]);
+      setComplaintMessage("Complaint saved successfully.");
+    } catch (err) {
+      setComplaintMessage(err.message || "Could not save complaint.");
+    } finally {
+      setComplaintSaving(false);
+    }
+  };
+
+  const updateSavedComplaint = async (id) => {
+    if (!user?.token) return;
+
+    try {
+      const response = await fetch(`${API_URL}/api/complaints/${id}`, {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${user.token}`
+        },
+        body: JSON.stringify({
+          title: draftAuthority.trim() || "Saved Complaint Draft",
+          issue: draftIssue,
+          authority: draftAuthority,
+          draft,
+          language
+        })
+      });
+
+      const data = await readApiResponse(response);
+
+      setComplaints((previous) =>
+        previous.map((item) => item._id === id ? data.complaint : item)
+      );
+
+      setEditingComplaintId(null);
+      setComplaintMessage("Complaint updated successfully.");
+    } catch (err) {
+      setComplaintMessage(err.message || "Could not update complaint.");
+    }
+  };
+
+  const deleteSavedComplaint = async (id) => {
+    if (!user?.token || !window.confirm("Delete this saved complaint?")) {
+      return;
+    }
+
+    try {
+      const response = await fetch(`${API_URL}/api/complaints/${id}`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${user.token}` }
+      });
+
+      await readApiResponse(response);
+
+      setComplaints((previous) =>
+        previous.filter((item) => item._id !== id)
+      );
+
+      if (editingComplaintId === id) {
+        setEditingComplaintId(null);
+      }
+
+      setComplaintMessage("Complaint deleted successfully.");
+    } catch (err) {
+      setComplaintMessage(err.message || "Could not delete complaint.");
+    }
+  };
+
+  useEffect(() => {
+    if (user?.token) loadComplaints();
+    else setComplaints([]);
+  }, [user?.token]);
+
   // DOCUMENT UPLOAD
   const handleFileSelect = (event) => {
     const file = event.target.files?.[0];
-
     if (!file) return;
 
     const allowedTypes = [
       "application/pdf",
       "image/jpeg",
-      "image/png"
+      "image/png",
+      "image/webp"
     ];
 
     if (!allowedTypes.includes(file.type)) {
-      setDocumentError("Only PDF, JPG and PNG files are allowed.");
+      setDocumentError("Only PDF, JPG, PNG and WEBP files are allowed.");
       setSelectedFile(null);
       return;
     }
@@ -615,217 +770,116 @@ function App() {
 
   const itemStyle = {
     padding: "13px",
-    background: "#f8fafc",
     border: "1px solid #e2e8f0",
     borderRadius: "10px",
-    marginBottom: "10px"
-  };
-
-  const linkStyle = {
-    color: "#2563eb",
-    textDecoration: "none",
-    fontWeight: 600
+    marginTop: "10px",
+    background: "#ffffff"
   };
 
   const formControlStyle = {
     width: "100%",
-    padding: "12px",
+    padding: "11px 12px",
     border: "1px solid #cbd5e1",
     borderRadius: "9px",
+    marginTop: "7px",
     marginBottom: "15px",
     fontSize: "14px",
-    background: "#ffffff",
     color: "#1e293b",
-    boxSizing: "border-box"
+    background: "#ffffff"
+  };
+
+  const linkStyle = {
+    color: "#6549b7",
+    textDecoration: "none",
+    fontWeight: 600,
+    fontSize: "13px"
   };
 
   // LOGIN / SIGNUP PAGE
   const renderAuth = () => (
-    <div
-      style={{
-        minHeight: "100vh",
-        display: "grid",
-        placeItems: "center",
-        padding: 20,
-        background: "#f5f6fb"
-      }}
-    >
-      <div
-        style={{
-          width: "100%",
-          maxWidth: 430,
-          background: "#fff",
-          borderRadius: 18,
-          padding: 30,
-          border: "1px solid #e5e7eb",
-          boxShadow: "0 15px 45px #17203312"
-        }}
-      >
-        <div style={{ textAlign: "center", marginBottom: 25 }}>
-          <div
-            className="brand-icon"
-            style={{ margin: "auto auto 15px" }}
-          >
-            <Scale size={28} />
-          </div>
-
-          <h2 style={{ color: "#172033" }}>
-            NyayaPath <span style={{ color: "#7959c7" }}>AI</span>
-          </h2>
-
-          <p style={{ color: "#8993a7", marginTop: 8, fontSize: 13 }}>
-            Justice, made accessible.
-          </p>
+    <div className="auth-page">
+      <div className="auth-card">
+        <div className="auth-logo">
+          <Scale size={30} />
         </div>
 
-        <div style={{ display: "flex", gap: 8, marginBottom: 22 }}>
+        <h1>NyayaPath <span>AI</span></h1>
+        <p className="auth-subtitle">
+          Justice, made accessible.
+        </p>
+
+        <div className="auth-tabs">
           <button
-            className="primary-button"
-            style={{
-              flex: 1,
-              justifyContent: "center",
-              background: authMode === "login" ? "#6449b5" : "#e9e7f2",
-              color: authMode === "login" ? "#fff" : "#475569"
-            }}
+            className={authMode === "login" ? "active" : ""}
             onClick={() => {
               setAuthMode("login");
               setAuthError("");
             }}
           >
-            <LogIn size={16} /> Login
+            Login
           </button>
 
           <button
-            className="primary-button"
-            style={{
-              flex: 1,
-              justifyContent: "center",
-              background: authMode === "signup" ? "#6449b5" : "#e9e7f2",
-              color: authMode === "signup" ? "#fff" : "#475569"
-            }}
+            className={authMode === "signup" ? "active" : ""}
             onClick={() => {
               setAuthMode("signup");
               setAuthError("");
             }}
           >
-            <UserPlus size={16} /> Sign Up
+            Sign Up
           </button>
         </div>
-
-        <h2 style={{ fontSize: 21, marginBottom: 7 }}>
-          {authMode === "login" ? "Welcome Back" : "Create Your Account"}
-        </h2>
-
-        <p style={{ color: "#8993a7", fontSize: 12, marginBottom: 22 }}>
-          {authMode === "login"
-            ? "Login to your NyayaPath AI workspace."
-            : "Create an account to access your legal workspace."}
-        </p>
 
         {authMode === "signup" && (
           <>
             <label>Full Name</label>
             <input
-              style={formControlStyle}
               value={authName}
               onChange={(e) => setAuthName(e.target.value)}
               placeholder="Enter your full name"
-              autoComplete="name"
             />
 
             <label>Email Address</label>
             <input
               type="email"
-              style={formControlStyle}
               value={authEmail}
               onChange={(e) => setAuthEmail(e.target.value)}
               placeholder="Enter your email"
-              autoComplete="email"
             />
           </>
         )}
 
         <label>Username</label>
         <input
-          style={formControlStyle}
           value={authUsername}
           onChange={(e) => setAuthUsername(e.target.value)}
           placeholder="Enter username"
-          autoComplete="username"
         />
 
         <label>Password</label>
-        <div style={{ position: "relative" }}>
+        <div className="password-field">
           <input
-            style={{ ...formControlStyle, paddingRight: 45 }}
             type={showPassword ? "text" : "password"}
             value={authPassword}
             onChange={(e) => setAuthPassword(e.target.value)}
             placeholder="Enter password"
-            autoComplete={
-              authMode === "login"
-                ? "current-password"
-                : "new-password"
-            }
           />
 
-          <button
-            type="button"
-            onClick={() => setShowPassword(!showPassword)}
-            style={{
-              position: "absolute",
-              right: 12,
-              top: 10,
-              border: 0,
-              background: "transparent",
-              color: "#64748b"
-            }}
-          >
-            {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+          <button onClick={() => setShowPassword(!showPassword)}>
+            {showPassword ? <EyeOff size={17} /> : <Eye size={17} />}
           </button>
         </div>
 
-        {authError && (
-          <p style={{ color: "#dc2626", fontSize: 12, marginBottom: 14 }}>
-            <AlertCircle size={14} /> {authError}
-          </p>
-        )}
+        {authError && <p className="error-text">{authError}</p>}
 
         <button
-          className="primary-button"
-          style={{
-            width: "100%",
-            justifyContent: "center",
-            padding: 14
-          }}
+          className="primary-button auth-submit"
           onClick={handleAuth}
           disabled={authLoading}
         >
-          {authLoading ? (
-            <LoaderCircle size={17} />
-          ) : authMode === "login" ? (
-            <LogIn size={17} />
-          ) : (
-            <UserPlus size={17} />
-          )}
-
-          {authLoading
-            ? "Please wait..."
-            : authMode === "login"
-            ? "Login"
-            : "Create Account"}
+          {authLoading ? <LoaderCircle size={17} /> : <LogIn size={17} />}
+          {authLoading ? "Please wait..." : authMode === "login" ? "Login" : "Create Account"}
         </button>
-
-        <p
-          style={{
-            textAlign: "center",
-            color: "#9aa2b2",
-            fontSize: 11,
-            marginTop: 20
-          }}
-        >
-          Your legal workspace starts here.
-        </p>
       </div>
     </div>
   );
@@ -836,8 +890,7 @@ function App() {
       <section className="welcome-section">
         <div>
           <div className="eyebrow">
-            <Sparkles size={14} />
-            YOUR DIGITAL LEGAL COMPANION
+            <Sparkles size={14} /> YOUR DIGITAL LEGAL COMPANION
           </div>
 
           <h1>
@@ -845,8 +898,7 @@ function App() {
           </h1>
 
           <p>
-            Understand your rights, explore legal options and
-            take informed next steps.
+            Understand your rights, explore legal options and take informed next steps.
           </p>
         </div>
 
@@ -861,7 +913,10 @@ function App() {
           <p>A snapshot of your legal workspace</p>
         </div>
 
-        <button type="button" className="outline-button" onClick={() => openPage("Constitution Library")}>
+        <button
+          className="outline-button"
+          onClick={() => openPage("Constitution Library")}
+        >
           <BookOpen size={15} /> Constitution Library
         </button>
       </section>
@@ -885,7 +940,6 @@ function App() {
 
       <section className="assistant-banner">
         <div className="assistant-symbol"><Scale size={27} /></div>
-
         <div className="assistant-copy">
           <span>AI-POWERED LEGAL GUIDANCE</span>
           <h2>What legal question can we help you with?</h2>
@@ -911,18 +965,16 @@ function App() {
 
           {categories.map((item) => (
             <button
-              type="button"
               className="activity-row"
               key={item}
               onClick={() => openCategory(item)}
-              style={{ width: "100%", border: 0, background: "#fff", textAlign: "left", cursor: "pointer" }}
             >
               <div className="activity-icon"><ShieldCheck size={18} /></div>
               <div className="activity-info">
                 <strong>{item}</strong>
                 <small>Open rights guide and official sources</small>
               </div>
-              <ChevronRight size={17} color="#7959c7" />
+              <ChevronRight size={17} />
             </button>
           ))}
         </div>
@@ -959,8 +1011,7 @@ function App() {
       </footer>
     </div>
   );
-
-  // LEGAL RESULT
+    // LEGAL RESULT
   const renderLegalResult = () => {
     if (!result) return null;
 
@@ -968,14 +1019,9 @@ function App() {
       <div style={{ marginTop: 22 }}>
         <div style={cardStyle}>
           <h3 style={sectionTitleStyle}>
-            <ShieldCheck size={19} /> Issue Category: {result.category || "Not identified"}
+            Issue Category: {result.category || "Not identified"}
           </h3>
-          <p>{result.message}</p>
-          {result.confidence && (
-            <p style={{ marginTop: 8 }}>
-              Match level: {result.confidence}
-            </p>
-          )}
+          <p>{result.description || result.categoryDescription || ""}</p>
         </div>
 
         {result.summary && (
@@ -985,11 +1031,11 @@ function App() {
           </div>
         )}
 
-        {result.answer && (
+        {(result.answer || result.guidance) && (
           <div style={cardStyle}>
             <h3 style={sectionTitleStyle}>AI Legal Guidance</h3>
             <p style={{ lineHeight: 1.8, whiteSpace: "pre-wrap" }}>
-              {result.answer}
+              {result.answer || result.guidance}
             </p>
           </div>
         )}
@@ -999,7 +1045,7 @@ function App() {
             <h3 style={sectionTitleStyle}>Identified Legal Issues</h3>
             {result.matchedIssues.map((issue, index) => (
               <div style={itemStyle} key={index}>
-                {issue.issue || "Identified issue"}
+                {typeof issue === "string" ? issue : issue.issue || issue.title}
               </div>
             ))}
           </div>
@@ -1010,10 +1056,7 @@ function App() {
           {result.legalFramework?.length ? (
             result.legalFramework.map((law, index) => (
               <div style={itemStyle} key={index}>
-                {typeof law === "string"
-                  ? law
-                  : law.name || law.title || "Legal provision"}
-
+                {typeof law === "string" ? law : law.name || law.title}
                 {typeof law === "object" && (
                   <>
                     <p>{law.note || law.description || ""}</p>
@@ -1055,12 +1098,7 @@ function App() {
                 <strong>{route.title || route.name}</strong>
                 <p>{route.description || route.purpose}</p>
                 {route.url && (
-                  <a
-                    href={route.url}
-                    target="_blank"
-                    rel="noreferrer"
-                    style={linkStyle}
-                  >
+                  <a href={route.url} target="_blank" rel="noreferrer" style={linkStyle}>
                     Visit portal <ExternalLink size={13} />
                   </a>
                 )}
@@ -1078,53 +1116,20 @@ function App() {
           </div>
         )}
 
-        {result.generalLegalResources?.length > 0 && (
-          <div style={cardStyle}>
-            <h3 style={sectionTitleStyle}>General Legal Resources</h3>
-            {result.generalLegalResources.map((resource, index) => (
-              <div style={itemStyle} key={index}>
-                <strong>{resource.title || resource.name}</strong>
-                <p>{resource.description || resource.purpose}</p>
-                {resource.url && (
-                  <a
-                    href={resource.url}
-                    target="_blank"
-                    rel="noreferrer"
-                    style={linkStyle}
-                  >
-                    Open resource <ExternalLink size={13} />
-                  </a>
-                )}
-              </div>
-            ))}
-          </div>
-        )}
-
         {result.followUpQuestions?.length > 0 && (
           <div style={cardStyle}>
             <h3 style={sectionTitleStyle}>More Information Required</h3>
             {result.followUpQuestions.map((item, index) => (
-              <div style={itemStyle} key={index}>
-                {index + 1}. {item}
-              </div>
+              <div style={itemStyle} key={index}>{index + 1}. {item}</div>
             ))}
           </div>
         )}
 
-        <div
-          style={{
-            ...cardStyle,
-            background: "#fffbeb",
-            borderColor: "#fde68a"
-          }}
-        >
+        <div style={{ ...cardStyle, background: "#fffbeb", borderColor: "#fde68a" }}>
           <p style={{ color: "#92400e", lineHeight: 1.6 }}>
-            <AlertCircle size={17} />{" "}
+            <AlertCircle size={16} />{" "}
             {result.disclaimer ||
               "This is general legal information, not professional legal advice."}
-          </p>
-          <p style={{ marginTop: 8, color: "#92400e", fontSize: 13 }}>
-            Verify the applicable law, facts and jurisdiction before submitting a complaint.
           </p>
         </div>
 
@@ -1151,10 +1156,7 @@ function App() {
         <p>Describe your legal concern in Hindi, English or Hinglish.</p>
       </div>
 
-      <label style={{ display: "block", marginBottom: 7, fontWeight: 600 }}>
-        Select Language
-      </label>
-
+      <label>Select Language</label>
       <select
         value={language}
         onChange={(e) => setLanguage(e.target.value)}
@@ -1183,60 +1185,23 @@ function App() {
           type="button"
           onClick={handleVoiceInput}
           title="Speak your question"
-          style={{ background: listening ? "#dc2626" : "#64748b" }}
         >
           {listening ? <MicOff size={18} /> : <Mic size={18} />}
         </button>
 
-        <button
-          onClick={handleAnalyze}
-          disabled={!question.trim() || loading}
-        >
+        <button onClick={handleAnalyze} disabled={!question.trim() || loading}>
           {loading ? <LoaderCircle size={18} /> : <Send size={18} />}
         </button>
       </div>
 
-      {listening && (
-        <p style={{ color: "#dc2626", marginTop: 12 }}>
-          <Mic size={16} /> Listening... Speak now.
-        </p>
-      )}
-
-      {voiceError && (
-        <p style={{ color: "#dc2626", marginTop: 10 }}>{voiceError}</p>
-      )}
-
-      {error && (
-        <div
-          style={{
-            marginTop: 18,
-            padding: 14,
-            borderRadius: 10,
-            background: "#fff1f2",
-            color: "#be123c"
-          }}
-        >
-          <AlertCircle size={17} /> {error}
-        </div>
-      )}
-
-      {loading && (
-        <p style={{ marginTop: 18, color: "#64748b" }}>
-          Analyzing your legal issue...
-        </p>
-      )}
+      {listening && <p style={{ color: "#dc2626" }}>Listening...</p>}
+      {voiceError && <p className="error-text">{voiceError}</p>}
+      {error && <p className="error-text">{error}</p>}
+      {loading && <p>Analyzing your legal issue...</p>}
 
       {result && renderLegalResult()}
 
-      <button
-        onClick={resetAssistant}
-        style={{
-          marginTop: 20,
-          padding: "9px 14px",
-          border: "1px solid #cbd5e1",
-          borderRadius: 8
-        }}
-      >
+      <button className="outline-button" onClick={resetAssistant}>
         <Plus size={15} /> New Question
       </button>
 
@@ -1260,7 +1225,6 @@ function App() {
       <div
         role="button"
         tabIndex={0}
-        aria-label="Choose a PDF or image to upload"
         onClick={() => fileInputRef.current?.click()}
         onKeyDown={(event) => {
           if (event.key === "Enter" || event.key === " ") {
@@ -1281,61 +1245,36 @@ function App() {
         <Upload size={38} color="#7959c7" />
         <h3 style={{ marginTop: 14 }}>Upload PDF or Image</h3>
         <p style={{ color: "#8993a7", fontSize: 12, marginTop: 8 }}>
-          Click here to select a PDF, JPG or PNG file
+          PDF, JPG, PNG or WEBP — maximum 10 MB
         </p>
-        <p style={{ color: "#8993a7", fontSize: 11, marginTop: 7 }}>
-          Maximum file size: 10 MB
-        </p>
-
       </div>
+
       <input
         ref={fileInputRef}
         type="file"
-        accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
+        accept=".pdf,.jpg,.jpeg,.png,.webp,application/pdf,image/jpeg,image/png,image/webp"
         onChange={handleFileSelect}
         style={{ display: "none" }}
       />
 
       {selectedFile && (
-        <div
-          style={{
-            ...itemStyle,
-            marginTop: 18,
-            display: "flex",
-            alignItems: "center",
-            gap: 12
-          }}
-        >
+        <div style={{ ...itemStyle, display: "flex", alignItems: "center", gap: 12 }}>
           {selectedFile.type === "application/pdf"
-            ? <FileText size={28} color="#7959c7" />
-            : <Image size={28} color="#7959c7" />}
+            ? <FileText size={27} />
+            : <Image size={27} />}
 
           <div style={{ flex: 1, minWidth: 0 }}>
-            <strong style={{ display: "block", overflowWrap: "anywhere" }}>
-              {selectedFile.name}
-            </strong>
-            <small style={{ color: "#8993a7" }}>
+            <strong style={{ overflowWrap: "anywhere" }}>{selectedFile.name}</strong>
+            <small style={{ display: "block", color: "#8993a7" }}>
               {(selectedFile.size / (1024 * 1024)).toFixed(2)} MB
             </small>
           </div>
 
-          <button
-            onClick={removeSelectedFile}
-            style={{
-              border: 0,
-              background: "transparent",
-              color: "#dc2626"
-            }}
-          >
-            <X size={20} />
-          </button>
+          <button onClick={removeSelectedFile}><X size={19} /></button>
         </div>
       )}
 
-      <label style={{ display: "block", marginTop: 18, marginBottom: 7 }}>
-        Analysis Language
-      </label>
-
+      <label>Analysis Language</label>
       <select
         value={language}
         onChange={(e) => setLanguage(e.target.value)}
@@ -1346,11 +1285,7 @@ function App() {
         ))}
       </select>
 
-      {documentError && (
-        <p style={{ color: "#dc2626", marginBottom: 12 }}>
-          {documentError}
-        </p>
-      )}
+      {documentError && <p className="error-text">{documentError}</p>}
 
       <button
         className="primary-button"
@@ -1424,87 +1359,72 @@ function App() {
           )}
         </div>
       )}
-
-      <p className="disclaimer">
-        Uploaded documents are processed by the backend. Review extracted information and legal references before relying on them.
-      </p>
     </div>
   );
 
-  // COMPLAINT GENERATOR
+  // COMPLAINT GENERATOR AND HISTORY
   const renderComplaints = () => (
     <div className="content-card" style={{ padding: 22 }}>
       <div className="card-heading">
         <div>
           <h3>Complaint Draft Generator</h3>
-          <p>Create an editable complaint using your issue details.</p>
+          <p>Create and manage your complaint drafts.</p>
         </div>
         <FileText size={25} />
       </div>
 
-      <div style={{ marginTop: 20 }}>
-        <label>Select Language</label>
-        <select
-          value={language}
-          onChange={(e) => setLanguage(e.target.value)}
-          style={formControlStyle}
-        >
-          {languages.map((item) => (
-            <option key={item.value} value={item.value}>{item.label}</option>
-          ))}
-        </select>
+      <label>Select Language</label>
+      <select
+        value={language}
+        onChange={(e) => setLanguage(e.target.value)}
+        style={formControlStyle}
+      >
+        {languages.map((item) => (
+          <option key={item.value} value={item.value}>{item.label}</option>
+        ))}
+      </select>
 
-        <label>Your Name</label>
-        <input
-          value={draftName}
-          onChange={(e) => setDraftName(e.target.value)}
-          placeholder="Enter your name"
-          style={formControlStyle}
-        />
+      <label>Your Name</label>
+      <input
+        value={draftName}
+        onChange={(e) => setDraftName(e.target.value)}
+        placeholder="Enter your name"
+        style={formControlStyle}
+      />
 
-        <label>Complaint Authority</label>
-        <input
-          value={draftAuthority}
-          onChange={(e) => setDraftAuthority(e.target.value)}
-          placeholder="Example: District Consumer Commission"
-          style={formControlStyle}
-        />
+      <label>Complaint Authority</label>
+      <input
+        value={draftAuthority}
+        onChange={(e) => setDraftAuthority(e.target.value)}
+        placeholder="Example: District Consumer Commission"
+        style={formControlStyle}
+      />
 
-        <label>Complaint Details</label>
-        <textarea
-          value={draftIssue}
-          onChange={(e) => setDraftIssue(e.target.value)}
-          placeholder="Describe your complaint..."
-          rows={5}
-          style={{ ...formControlStyle, resize: "vertical" }}
-        />
+      <label>Complaint Details</label>
+      <textarea
+        value={draftIssue}
+        onChange={(e) => setDraftIssue(e.target.value)}
+        placeholder="Describe your complaint..."
+        rows={5}
+        style={{ ...formControlStyle, resize: "vertical" }}
+      />
 
-        {draftError && (
-          <p style={{ color: "#dc2626" }}>{draftError}</p>
-        )}
+      {draftError && <p className="error-text">{draftError}</p>}
 
-        <button
-          className="primary-button"
-          onClick={handleGenerateDraft}
-          disabled={draftLoading}
-        >
-          {draftLoading ? <LoaderCircle size={17} /> : <FileCheck size={17} />}
-          Generate Complaint
-        </button>
-      </div>
+      <button
+        className="primary-button"
+        onClick={handleGenerateDraft}
+        disabled={draftLoading}
+      >
+        {draftLoading ? <LoaderCircle size={17} /> : <FileCheck size={17} />}
+        {draftLoading ? "Generating..." : "Generate Complaint"}
+      </button>
 
       {draft && (
         <div style={cardStyle}>
-          <div
-            style={{
-              display: "flex",
-              justifyContent: "space-between",
-              gap: 12,
-              flexWrap: "wrap"
-            }}
-          >
+          <div className="card-heading">
             <h3 style={sectionTitleStyle}>Generated Complaint</h3>
-            <div style={{ display: "flex", gap: 8 }}>
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
               <button className="outline-button" onClick={handleCopyDraft}>
                 <Copy size={15} /> Copy
               </button>
@@ -1517,7 +1437,7 @@ function App() {
           <textarea
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
-            rows={17}
+            rows={16}
             style={{
               ...formControlStyle,
               fontFamily: "monospace",
@@ -1525,11 +1445,106 @@ function App() {
             }}
           />
 
-          {copyMessage && (
-            <p style={{ color: "#15803d" }}>{copyMessage}</p>
+          {copyMessage && <p>{copyMessage}</p>}
+
+          <button
+            className="primary-button"
+            onClick={saveCurrentComplaint}
+            disabled={complaintSaving}
+          >
+            {complaintSaving ? <LoaderCircle size={16} /> : <Plus size={16} />}
+            {complaintSaving ? "Saving..." : "Save Complaint"}
+          </button>
+
+          {editingComplaintId && (
+            <button
+              className="outline-button"
+              style={{ marginLeft: 8 }}
+              onClick={() => updateSavedComplaint(editingComplaintId)}
+            >
+              Save Changes
+            </button>
           )}
         </div>
       )}
+
+      <div style={cardStyle}>
+        <div className="card-heading">
+          <div>
+            <h3 style={sectionTitleStyle}>Saved Complaint History</h3>
+            <p>Your saved complaint drafts</p>
+          </div>
+
+          <button
+            className="outline-button"
+            onClick={loadComplaints}
+            disabled={complaintLoading}
+          >
+            {complaintLoading ? "Loading..." : "Refresh"}
+          </button>
+        </div>
+
+        {complaintMessage && (
+          <p style={{ color: "#2563eb", fontSize: 13 }}>
+            {complaintMessage}
+          </p>
+        )}
+
+        {!user?.token && <p>Login to save and view your complaint history.</p>}
+
+        {user?.token && !complaints.length && !complaintLoading && (
+          <p>No saved complaints yet.</p>
+        )}
+
+        {complaints.map((item) => (
+          <div style={itemStyle} key={item._id}>
+            <h4>{item.title}</h4>
+            <p style={{ margin: "7px 0", color: "#64748b" }}>
+              {item.authority || "Complaint draft"}
+            </p>
+            <small style={{ color: "#8993a7" }}>
+              Updated: {item.updatedAt
+                ? new Date(item.updatedAt).toLocaleString()
+                : "Date unavailable"}
+            </small>
+
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 12 }}>
+              <button
+                className="outline-button"
+                onClick={() => {
+                  setDraftName(user.name || user.username || "");
+                  setDraftAuthority(item.authority || "");
+                  setDraftIssue(item.issue || "");
+                  setDraft(item.draft || "");
+                  setEditingComplaintId(item._id);
+                  setDraftError("");
+                  setComplaintMessage("Complaint loaded for editing.");
+                }}
+              >
+                Edit
+              </button>
+
+              <button
+                className="outline-button"
+                onClick={() => {
+                  setDraft(item.draft || "");
+                  setEditingComplaintId(null);
+                  setComplaintMessage("Complaint loaded.");
+                }}
+              >
+                View
+              </button>
+
+              <button
+                className="outline-button"
+                onClick={() => deleteSavedComplaint(item._id)}
+              >
+                Delete
+              </button>
+            </div>
+          </div>
+        ))}
+      </div>
     </div>
   );
 
@@ -1544,22 +1559,15 @@ function App() {
         <BookOpen size={25} />
       </div>
 
-      <div style={{ marginTop: 18 }}>
-        {officialResources.map((resource) => (
-          <div style={itemStyle} key={resource.name}>
-            <h4>{resource.name}</h4>
-            <p style={{ margin: "7px 0" }}>{resource.description}</p>
-            <a
-              href={resource.url}
-              target="_blank"
-              rel="noreferrer"
-              style={linkStyle}
-            >
-              Visit official website <ExternalLink size={14} />
-            </a>
-          </div>
-        ))}
-      </div>
+      {officialResources.map((resource) => (
+        <div style={itemStyle} key={resource.name}>
+          <h4>{resource.name}</h4>
+          <p style={{ margin: "7px 0" }}>{resource.description}</p>
+          <a href={resource.url} target="_blank" rel="noreferrer" style={linkStyle}>
+            Visit official website <ExternalLink size={14} />
+          </a>
+        </div>
+      ))}
     </div>
   );
 
@@ -1574,65 +1582,60 @@ function App() {
         <ShieldCheck size={25} />
       </div>
 
-      <div style={{ marginTop: 18 }}>
-        <div style={itemStyle}>
-          <h4>National Legal Services Authority (NALSA)</h4>
-          <p>
-            Information about free legal services and eligibility under the Legal Services Authorities Act, 1987.
-          </p>
-          <a
-            href="https://nalsa.gov.in/"
-            target="_blank"
-            rel="noreferrer"
-            style={linkStyle}
-          >
-            Visit NALSA <ExternalLink size={14} />
-          </a>
-        </div>
+      <div style={itemStyle}>
+        <h4>National Legal Services Authority (NALSA)</h4>
+        <p>Information about free legal services and eligibility under the Legal Services Authorities Act, 1987.</p>
+        <a href="https://nalsa.gov.in/" target="_blank" rel="noreferrer" style={linkStyle}>
+          Visit NALSA <ExternalLink size={14} />
+        </a>
+      </div>
 
-        <div style={itemStyle}>
-          <h4>District Legal Services Authority (DLSA)</h4>
-          <p>
-            Contact your district legal services authority for local legal aid information.
-          </p>
-          <a
-            href="https://nalsa.gov.in/"
-            target="_blank"
-            rel="noreferrer"
-            style={linkStyle}
-          >
-            Find legal aid information <ExternalLink size={14} />
-          </a>
-        </div>
+      <div style={itemStyle}>
+        <h4>District Legal Services Authority (DLSA)</h4>
+        <p>Contact your district legal services authority for local legal aid information.</p>
+        <a href="https://nalsa.gov.in/" target="_blank" rel="noreferrer" style={linkStyle}>
+          Find legal aid information <ExternalLink size={14} />
+        </a>
       </div>
     </div>
   );
 
+  // CATEGORY DETAILS
   const renderCategoryPage = () => {
     const details = categoryDetails[selectedCategory];
+
     if (!details) {
       return <div className="content-card">Select a legal category from the Dashboard.</div>;
     }
 
     return (
       <div className="content-card" style={{ padding: 24 }}>
-        <div className="eyebrow"><ShieldCheck size={15} /> LEGAL RIGHTS GUIDE</div>
-        <h2 style={{ fontSize: 23, marginBottom: 12 }}>{selectedCategory}</h2>
-        <p style={{ color: "#64748b", lineHeight: 1.8 }}>{details.description}</p>
+        <div className="eyebrow">
+          <ShieldCheck size={15} /> LEGAL RIGHTS GUIDE
+        </div>
+
+        <h2>{selectedCategory}</h2>
+        <p style={{ color: "#64748b", lineHeight: 1.8 }}>
+          {details.description}
+        </p>
+
         <div style={cardStyle}>
-          <h3 style={sectionTitleStyle}>Practical starting points</h3>
+          <h3 style={sectionTitleStyle}>Practical Starting Points</h3>
           {details.points.map((point, index) => (
-            <div style={itemStyle} key={index}>{index + 1}. {point}</div>
+            <div style={itemStyle} key={index}>
+              {index + 1}. {point}
+            </div>
           ))}
         </div>
+
         <div style={cardStyle}>
-          <h3 style={sectionTitleStyle}>Official information</h3>
+          <h3 style={sectionTitleStyle}>Official Information</h3>
           <a href={details.url} target="_blank" rel="noreferrer" style={linkStyle}>
             Open official source <ExternalLink size={14} />
           </a>
         </div>
+
         <button
-          type="button"
           className="primary-button"
           onClick={() => {
             setQuestion(`Please explain my rights and possible next steps related to ${selectedCategory}.`);
@@ -1641,54 +1644,57 @@ function App() {
         >
           Ask AI about this category <ArrowUpRight size={16} />
         </button>
-        <button
-          type="button"
-          className="outline-button"
-          style={{ marginTop: 12 }}
-          onClick={() => openPage("Dashboard")}
-        >
-          Back to Dashboard
-        </button>
-        <p className="disclaimer">This is general legal information, not a legal opinion. Check the current law and official source for your situation.</p>
       </div>
     );
   };
 
+  // CONSTITUTION LIBRARY
   const renderConstitutionLibrary = () => (
     <div className="page-container subpage">
-      <div className="eyebrow"><BookOpen size={15} /> CONSTITUTION READER</div>
+      <div className="eyebrow">
+        <BookOpen size={15} /> CONSTITUTION READER
+      </div>
+
       <h1>Constitution of India</h1>
+
       <p className="subpage-description">
-        Read short, plain-language introductions to selected constitutional provisions. Use the official text for exact wording.
+        Read plain-language introductions to selected constitutional provisions. Use the official text for exact wording.
       </p>
+
       <div className="content-card" style={{ padding: 22, marginBottom: 18 }}>
-        <h2 style={{ fontSize: 18, marginBottom: 9 }}>Official Constitution text</h2>
-        <p style={{ color: "#64748b", lineHeight: 1.7, marginBottom: 14 }}>
-          The summaries below are learning notes, not a substitute for the Constitution's official text.
+        <h2>Official Constitution Text</h2>
+        <p style={{ color: "#64748b", lineHeight: 1.7 }}>
+          These summaries are learning notes, not a substitute for the official Constitution.
         </p>
-        <a href="https://legislative.gov.in/constitution-of-india/" target="_blank" rel="noreferrer" style={linkStyle}>
-          Read / download from Legislative Department <ExternalLink size={14} />
-        </a>
-        <span style={{ margin: "0 10px", color: "#94a3b8" }}>·</span>
-        <a href="https://www.indiacode.nic.in/" target="_blank" rel="noreferrer" style={linkStyle}>
-          India Code <ExternalLink size={14} />
+        <a
+          href="https://legislative.gov.in/constitution-of-india/"
+          target="_blank"
+          rel="noreferrer"
+          style={linkStyle}
+        >
+          Read official Constitution <ExternalLink size={14} />
         </a>
       </div>
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: 15 }}>
+
+      <div className="constitution-grid">
         {constitutionSections.map((section) => (
           <article className="content-card" key={section.title}>
-            <span style={{ color: "#7959c7", fontSize: 11, fontWeight: 700 }}>{section.part}</span>
-            <h3 style={{ margin: "9px 0", fontSize: 16 }}>{section.title}</h3>
-            <p style={{ color: "#64748b", fontSize: 13, lineHeight: 1.75 }}>{section.summary}</p>
-            {section.note && <p style={{ color: "#92400e", fontSize: 12, marginTop: 10 }}>{section.note}</p>}
+            <span style={{ color: "#7959c7", fontSize: 11, fontWeight: 700 }}>
+              {section.part}
+            </span>
+            <h3 style={{ margin: "9px 0", fontSize: 16 }}>
+              {section.title}
+            </h3>
+            <p style={{ color: "#64748b", fontSize: 13, lineHeight: 1.75 }}>
+              {section.summary}
+            </p>
+            {section.note && (
+              <p style={{ color: "#92400e", fontSize: 12, marginTop: 10 }}>
+                {section.note}
+              </p>
+            )}
           </article>
         ))}
-      </div>
-      <div className="content-card" style={{ padding: 20, marginTop: 18 }}>
-        <h3 style={{ marginBottom: 8 }}>How to use this library</h3>
-        <p style={{ color: "#64748b", lineHeight: 1.7, fontSize: 13 }}>
-          Select a provision, understand its basic purpose, then open the official Constitution to read the exact text, provisos and amendments. Court interpretations may affect how a provision applies.
-        </p>
       </div>
     </div>
   );
@@ -1705,10 +1711,7 @@ function App() {
             <h2>NyayaPath<span> AI</span></h2>
             <small>JUSTICE, MADE ACCESSIBLE</small>
           </div>
-          <button
-            className="mobile-close"
-            onClick={() => setMenuOpen(false)}
-          >
+          <button className="mobile-close" onClick={() => setMenuOpen(false)}>
             <X />
           </button>
         </div>
@@ -1739,10 +1742,7 @@ function App() {
             </button>
           </div>
 
-          <button
-            className="nav-item settings"
-            onClick={() => openPage("Legal Research")}
-          >
+          <button className="nav-item settings" onClick={() => openPage("Legal Research")}>
             <Settings size={19} /> Legal Resources
           </button>
 
@@ -1750,19 +1750,13 @@ function App() {
             <div className="avatar">
               {(user.name || user.username || "U").charAt(0).toUpperCase()}
             </div>
+
             <div className="profile-info">
               <strong>{user.name || user.username}</strong>
               <small>@{user.username || "user"}</small>
             </div>
-            <button
-              onClick={handleLogout}
-              title="Logout"
-              style={{
-                border: 0,
-                background: "transparent",
-                color: "#fff"
-              }}
-            >
+
+            <button onClick={handleLogout} title="Logout">
               <LogOut size={17} />
             </button>
           </div>
@@ -1770,18 +1764,12 @@ function App() {
       </aside>
 
       {menuOpen && (
-        <div
-          className="overlay"
-          onClick={() => setMenuOpen(false)}
-        />
+        <div className="overlay" onClick={() => setMenuOpen(false)} />
       )}
 
       <main className="main-content">
         <header className="topbar">
-          <button
-            className="mobile-menu"
-            onClick={() => setMenuOpen(true)}
-          >
+          <button className="mobile-menu" onClick={() => setMenuOpen(true)}>
             <Menu />
           </button>
 
@@ -1790,73 +1778,100 @@ function App() {
             <strong>{active}</strong>
           </div>
 
-          <div className="top-actions" style={{ position: "relative" }}>
+          <div className="top-actions">
             <span className="secure-label">
               <ShieldCheck size={15} /> Secure Workspace
             </span>
-            <div style={{ position: "relative" }}>
-              <div style={{ display: "flex", alignItems: "center", gap: 7, border: "1px solid #e2e8f0", borderRadius: 9, padding: "7px 9px", background: "#fff" }}>
-                <Search size={16} color="#64748b" />
-                <input
-                  aria-label="Search legal categories and resources"
-                  value={globalSearch}
-                  onChange={(e) => setGlobalSearch(e.target.value)}
-                  placeholder="Search rights, laws..."
-                  style={{ width: 150, border: 0, outline: 0, fontSize: 11, minWidth: 0 }}
-                />
-                {globalSearch && (
-                  <button type="button" onClick={() => setGlobalSearch("")} style={{ border: 0, background: "transparent", color: "#64748b" }} aria-label="Clear search">
-                    <X size={14} />
-                  </button>
-                )}
-              </div>
+
+            <div className="search-box">
+              <Search size={16} />
+              <input
+                value={globalSearch}
+                onChange={(e) => setGlobalSearch(e.target.value)}
+                placeholder="Search rights, laws..."
+              />
+              {globalSearch && (
+                <button onClick={() => setGlobalSearch("")}>
+                  <X size={14} />
+                </button>
+              )}
+
               {globalSearch.trim() && (
-                <div style={{ position: "absolute", right: 0, top: "calc(100% + 8px)", width: 290, maxHeight: 330, overflowY: "auto", zIndex: 20, background: "#fff", border: "1px solid #e2e8f0", borderRadius: 11, boxShadow: "0 12px 30px #17203320", padding: 10 }}>
-                  <strong style={{ fontSize: 11, color: "#64748b" }}>LEGAL CATEGORIES</strong>
+                <div className="search-results">
+                  <strong>LEGAL CATEGORIES</strong>
                   {matchingCategories.map((name) => (
-                    <button type="button" key={name} onClick={() => openCategory(name)} style={{ display: "block", width: "100%", textAlign: "left", padding: 9, border: 0, borderRadius: 7, background: "#fff", color: "#263149", cursor: "pointer" }}>
+                    <button key={name} onClick={() => openCategory(name)}>
                       {name}
                     </button>
                   ))}
-                  <strong style={{ display: "block", fontSize: 11, color: "#64748b", marginTop: 8 }}>CONSTITUTION</strong>
+
+                  <strong>CONSTITUTION</strong>
                   {matchingConstitutionSections.map((section) => (
-                    <button type="button" key={section.title} onClick={() => openPage("Constitution Library")} style={{ display: "block", width: "100%", textAlign: "left", padding: 9, border: 0, borderRadius: 7, background: "#fff", color: "#263149", cursor: "pointer", fontSize: 12 }}>
+                    <button
+                      key={section.title}
+                      onClick={() => openPage("Constitution Library")}
+                    >
                       {section.title}
                     </button>
                   ))}
-                  <strong style={{ display: "block", fontSize: 11, color: "#64748b", marginTop: 8 }}>OFFICIAL RESOURCES</strong>
+
+                  <strong>OFFICIAL RESOURCES</strong>
                   {matchingResources.map((resource) => (
-                    <a key={resource.name} href={resource.url} target="_blank" rel="noreferrer" style={{ display: "block", padding: 9, color: "#6549b7", fontSize: 12 }}>
+                    <a
+                      key={resource.name}
+                      href={resource.url}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
                       {resource.name}
                     </a>
                   ))}
-                  {!matchingCategories.length && !matchingResources.length && !matchingConstitutionSections.length && (
-                    <p style={{ padding: 9, fontSize: 12, color: "#64748b" }}>No matches. Try another keyword.</p>
-                  )}
+
+                  {!matchingCategories.length &&
+                    !matchingResources.length &&
+                    !matchingConstitutionSections.length && (
+                      <p>No matches. Try another keyword.</p>
+                    )}
                 </div>
               )}
             </div>
-            <div style={{ position: "relative" }}>
-              <button type="button" className="notification" onClick={() => { setNotificationOpen(!notificationOpen); setProfileOpen(false); }} aria-label="Notifications">
+
+            <div className="top-menu-wrap">
+              <button
+                className="notification"
+                onClick={() => {
+                  setNotificationOpen(!notificationOpen);
+                  setProfileOpen(false);
+                }}
+              >
                 <Bell size={19} />
               </button>
+
               {notificationOpen && (
-                <div style={{ position: "absolute", right: 0, top: 30, width: 220, zIndex: 20, background: "#fff", border: "1px solid #e2e8f0", borderRadius: 10, padding: 14, boxShadow: "0 12px 30px #17203320" }}>
-                  <strong style={{ fontSize: 12 }}>Notifications</strong>
-                  <p style={{ fontSize: 11, color: "#64748b", marginTop: 8 }}>You are all caught up. There are no new notifications.</p>
+                <div className="top-dropdown">
+                  <strong>Notifications</strong>
+                  <p>You are all caught up. There are no new notifications.</p>
                 </div>
               )}
             </div>
-            <div style={{ position: "relative" }}>
-              <button type="button" className="top-avatar" onClick={() => { setProfileOpen(!profileOpen); setNotificationOpen(false); }} aria-label="Open profile menu">
+
+            <div className="top-menu-wrap">
+              <button
+                className="top-avatar"
+                onClick={() => {
+                  setProfileOpen(!profileOpen);
+                  setNotificationOpen(false);
+                }}
+              >
                 {(user.name || user.username || "U").charAt(0).toUpperCase()}
               </button>
+
               {profileOpen && (
-                <div style={{ position: "absolute", right: 0, top: 42, width: 190, zIndex: 20, background: "#fff", border: "1px solid #e2e8f0", borderRadius: 10, padding: 13, boxShadow: "0 12px 30px #17203320" }}>
-                  <strong style={{ fontSize: 12, color: "#263149" }}>{user.name || user.username}</strong>
-                  <p style={{ fontSize: 10, color: "#64748b", margin: "5px 0 12px" }}>@{user.username || "user"}</p>
-                  <button type="button" onClick={handleLogout} style={{ border: 0, background: "#fff1f2", color: "#be123c", borderRadius: 7, padding: "8px 10px", width: "100%", textAlign: "left", cursor: "pointer" }}>
-                    <LogOut size={14} style={{ verticalAlign: "middle", marginRight: 7 }} /> Logout
+                <div className="top-dropdown">
+                  <strong>{user.name || user.username}</strong>
+                  <p>@{user.username || "user"}</p>
+                  <button onClick={handleLogout}>
+                    <LogOut size={14} /> Logout
                   </button>
                 </div>
               )}
@@ -1920,9 +1935,13 @@ function App() {
 
         {active === "Legal Category" && (
           <div className="page-container subpage">
-            <div className="eyebrow"><ShieldCheck size={14} /> RIGHTS AND LEGAL INFORMATION</div>
+            <div className="eyebrow">
+              <ShieldCheck size={14} /> RIGHTS AND LEGAL INFORMATION
+            </div>
             <h1>{selectedCategory}</h1>
-            <p className="subpage-description">Understand the topic and find relevant official information.</p>
+            <p className="subpage-description">
+              Understand the topic and find relevant official information.
+            </p>
             {renderCategoryPage()}
           </div>
         )}

@@ -1,11 +1,12 @@
-
 import { GoogleGenAI } from "@google/genai";
 
 let aiClient;
 
 function getAIClient() {
   if (!process.env.GEMINI_API_KEY) {
-    throw new Error("GEMINI_API_KEY is missing in backend .env");
+    throw new Error(
+      "GEMINI_API_KEY is missing in backend environment variables."
+    );
   }
 
   if (!aiClient) {
@@ -17,31 +18,51 @@ function getAIClient() {
   return aiClient;
 }
 
-const wait = (ms) =>
-  new Promise((resolve) => setTimeout(resolve, ms));
+function parseGeminiJSON(value) {
+  const raw = typeof value === "string" ? value.trim() : "";
 
-function parseGeminiJSON(text) {
-  if (!text || !String(text).trim()) {
-    throw new Error("Gemini returned an empty response");
+  if (!raw) {
+    throw new Error("Gemini returned an empty response.");
   }
 
-  const cleaned = String(text)
-    .trim()
-    .replace(/^```json\s*/i, "")
-    .replace(/^```\s*/i, "")
-    .replace(/\s*```$/, "");
+  const cleaned = raw
+    .replace(/^```(?:json)?\s*/i, "")
+    .replace(/\s*```$/i, "")
+    .trim();
 
   try {
     return JSON.parse(cleaned);
   } catch {
-    throw new Error("Gemini returned invalid JSON");
+    const first = cleaned.indexOf("{");
+    const last = cleaned.lastIndexOf("}");
+
+    if (first >= 0 && last > first) {
+      try {
+        return JSON.parse(cleaned.slice(first, last + 1));
+      } catch {
+        // Invalid JSON
+      }
+    }
+
+    throw new Error("Gemini returned invalid JSON.");
   }
 }
 
-async function generateWithModel(ai, model, prompt) {
+function isRetryable(error) {
+  const status = Number(error?.status || error?.code);
+
+  return (
+    [429, 500, 503].includes(status) ||
+    /RESOURCE_EXHAUSTED|UNAVAILABLE|overloaded|rate.?limit|invalid JSON/i.test(
+      String(error?.message || "")
+    )
+  );
+}
+
+async function generateWithModel(ai, model, contents) {
   const response = await ai.models.generateContent({
     model,
-    contents: prompt,
+    contents,
     config: {
       temperature: 0.2,
       responseMimeType: "application/json"
@@ -51,7 +72,7 @@ async function generateWithModel(ai, model, prompt) {
   return parseGeminiJSON(response.text);
 }
 
-export async function askGemini(prompt) {
+export async function askGemini(contents) {
   const ai = getAIClient();
 
   const primaryModel =
@@ -61,32 +82,25 @@ export async function askGemini(prompt) {
     process.env.GEMINI_FALLBACK_MODEL || "gemini-3.5-flash-lite";
 
   try {
-    return await generateWithModel(ai, primaryModel, prompt);
+    return await generateWithModel(ai, primaryModel, contents);
   } catch (primaryError) {
     console.error("Primary Gemini error:", primaryError.message);
 
-    const status = Number(
-      primaryError.status || primaryError.code
-    );
-
-    const shouldRetry =
-      [429, 500, 503].includes(status) ||
-      primaryError.message?.includes("invalid JSON");
-
-    if (!shouldRetry || primaryModel === fallbackModel) {
+    if (
+      !isRetryable(primaryError) ||
+      primaryModel === fallbackModel
+    ) {
       throw primaryError;
     }
 
-    console.log(`Trying fallback model: ${fallbackModel}`);
+    console.log(
+      `Retrying with fallback Gemini model: ${fallbackModel}`
+    );
 
-    await wait(1000);
+    await new Promise((resolve) => setTimeout(resolve, 1000));
 
     try {
-      return await generateWithModel(
-        ai,
-        fallbackModel,
-        prompt
-      );
+      return await generateWithModel(ai, fallbackModel, contents);
     } catch (fallbackError) {
       console.error("Fallback Gemini error:", fallbackError.message);
       throw fallbackError;
