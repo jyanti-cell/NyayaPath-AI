@@ -1,4 +1,3 @@
-
 import { useRef, useState } from "react";
 import {
   Scale, LayoutDashboard, MessageSquareText, FileText,
@@ -70,13 +69,87 @@ const categories = [
   "Legal Aid"
 ];
 
+const categoryDetails = {
+  "Education Rights": {
+    description: "School and college admission, fee disputes, scholarships, discrimination and access to education.",
+    points: ["Keep admission letters, fee receipts, emails and written notices.", "Raise the issue with the institution in writing first.", "For applicable matters, check the UGC, university and state education grievance channels."],
+    url: "https://www.ugc.gov.in/"
+  },
+  "Consumer Rights": {
+    description: "Defective products, poor services, misleading advertisements, refunds and unfair trade practices.",
+    points: ["Keep invoices, order details, warranty and communication records.", "Contact the seller or service provider in writing.", "Check the National Consumer Helpline before choosing a formal complaint route."],
+    url: "https://consumerhelpline.gov.in/"
+  },
+  "Cyber Crime": {
+    description: "Online fraud, impersonation, cyberstalking, account compromise and other online offences.",
+    points: ["Preserve transaction references, screenshots and relevant messages.", "Contact your bank immediately for a suspected financial fraud.", "Use the official National Cyber Crime Reporting Portal."],
+    url: "https://cybercrime.gov.in/"
+  },
+  "Women Rights": {
+    description: "Information about equality, safety, workplace rights and support services for women.",
+    points: ["Keep relevant records and dates where safe to do so.", "For workplace matters, check the applicable Internal Committee process.", "Use official support and legal-aid services for guidance."],
+    url: "https://nalsa.gov.in/"
+  },
+  "Child Rights": {
+    description: "Child protection, education, safety and rights under applicable Indian laws.",
+    points: ["A child's safety and best interests should guide decisions.", "For urgent protection concerns, contact the appropriate child-protection authority.", "Check official child-rights information and support channels."],
+    url: "https://ncpcr.gov.in/"
+  },
+  "Labour & Employment": {
+    description: "Wages, employment conditions, workplace disputes and related labour protections.",
+    points: ["Keep appointment letters, payslips, attendance and written communication.", "Identify the employer, workplace location and nature of the dispute.", "Check the relevant state or central labour department."],
+    url: "https://labour.gov.in/"
+  },
+  "Property Rights": {
+    description: "General information about ownership, tenancy, property documents and disputes.",
+    points: ["Keep registered deeds, agreements, receipts and relevant property records.", "Property rules can vary by state and by the type of property.", "Verify records through the relevant state registration or land-record portal."],
+    url: "https://www.indiacode.nic.in/"
+  },
+  "Family & Marriage": {
+    description: "General information about marriage, maintenance, family disputes and related legal processes.",
+    points: ["Applicable law can depend on personal law and the facts.", "Keep relevant certificates, orders and written records.", "Seek qualified legal assistance before taking formal steps."],
+    url: "https://nalsa.gov.in/"
+  },
+  "Government Services": {
+    description: "Public-service delays, certificates, government benefits and grievance processes.",
+    points: ["Keep application numbers, acknowledgements and dates.", "Use the department's official grievance process first where appropriate.", "For eligible central-government grievances, check CPGRAMS."],
+    url: "https://pgportal.gov.in/"
+  },
+  "Fundamental Rights": {
+    description: "Constitutional protections including equality, freedoms, life and personal liberty, and constitutional remedies.",
+    points: ["Fundamental Rights are primarily contained in Part III of the Constitution.", "The scope of a right depends on the text of the Constitution and judicial interpretation.", "Article 32 provides a constitutional remedy before the Supreme Court for enforcement of Fundamental Rights."],
+    url: "https://legislative.gov.in/constitution-of-india/"
+  },
+  "Criminal Law": {
+    description: "General information about criminal complaints, police processes and legal protections.",
+    points: ["Record dates and preserve relevant documents or communications.", "For immediate danger, contact local emergency services or police.", "Criminal procedure and applicable provisions depend on the facts and current law."],
+    url: "https://www.indiacode.nic.in/"
+  },
+  "Legal Aid": {
+    description: "Information about free legal services and access to legal assistance in India.",
+    points: ["NALSA and State/District Legal Services Authorities provide legal-services information.", "Eligibility for free legal services is governed by the applicable law.", "Contact the relevant District Legal Services Authority for local guidance."],
+    url: "https://nalsa.gov.in/legal-aid/"
+  }
+};
+
+const constitutionSections = [
+  { part: "Preamble", title: "The Preamble", summary: "Introduces the Constitution's guiding ideals: justice, liberty, equality and fraternity. It describes India as a sovereign, socialist, secular, democratic republic.", note: "Read the official text for the authoritative wording." },
+  { part: "Part III", title: "Article 14 — Equality before law", summary: "Guarantees equality before the law and equal protection of the laws within the territory of India." },
+  { part: "Part III", title: "Article 19 — Protection of certain freedoms", summary: "Protects specified freedoms for citizens, subject to the reasonable restrictions permitted by the Constitution." },
+  { part: "Part III", title: "Article 21 — Life and personal liberty", summary: "States that no person shall be deprived of life or personal liberty except according to procedure established by law." },
+  { part: "Part III", title: "Article 21A — Right to education", summary: "Provides free and compulsory education for children aged six to fourteen years, in the manner determined by law." },
+  { part: "Part III", title: "Article 32 — Constitutional remedies", summary: "Provides the right to move the Supreme Court for enforcement of Fundamental Rights." },
+  { part: "Part IVA", title: "Article 51A — Fundamental Duties", summary: "Lists duties of citizens, including respecting the Constitution and its ideals, institutions, the National Flag and the National Anthem." }
+];
+
 const navigation = [
   { name: "Dashboard", icon: LayoutDashboard },
   { name: "AI Legal Assistant", icon: MessageSquareText },
   { name: "Legal Research", icon: Search },
   { name: "Document Analyzer", icon: FileText },
   { name: "My Complaints", icon: FolderOpen },
-  { name: "Find Legal Aid", icon: ShieldCheck }
+  { name: "Find Legal Aid", icon: ShieldCheck },
+  { name: "Constitution Library", icon: BookOpen }
 ];
 
 // Safely handles JSON and unexpected HTML responses.
@@ -103,6 +176,10 @@ async function readApiResponse(response) {
 function App() {
   const [active, setActive] = useState("Dashboard");
   const [menuOpen, setMenuOpen] = useState(false);
+  const [globalSearch, setGlobalSearch] = useState("");
+  const [selectedCategory, setSelectedCategory] = useState("");
+  const [notificationOpen, setNotificationOpen] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
 
   const [language, setLanguage] = useState("hinglish");
   const [question, setQuestion] = useState("");
@@ -151,7 +228,27 @@ function App() {
   const openPage = (name) => {
     setActive(name);
     setMenuOpen(false);
+    setGlobalSearch("");
+    setNotificationOpen(false);
+    setProfileOpen(false);
   };
+
+  const openCategory = (name) => {
+    setSelectedCategory(name);
+    openPage("Legal Category");
+  };
+
+  const matchingCategories = categories.filter((name) =>
+    name.toLowerCase().includes(globalSearch.trim().toLowerCase())
+  );
+
+  const matchingResources = officialResources.filter((resource) =>
+    `${resource.name} ${resource.description}`.toLowerCase().includes(globalSearch.trim().toLowerCase())
+  );
+
+  const matchingConstitutionSections = constitutionSections.filter((section) =>
+    `${section.part} ${section.title} ${section.summary}`.toLowerCase().includes(globalSearch.trim().toLowerCase())
+  );
 
   // LOGIN / SIGNUP
   const handleAuth = async () => {
@@ -178,7 +275,7 @@ function App() {
         return;
       }
 
-      if (authPassword.length < 9) {
+      if (authPassword.length < 8) {
         setAuthError("Password must contain at least 8 characters.");
         return;
       }
@@ -764,8 +861,8 @@ function App() {
           <p>A snapshot of your legal workspace</p>
         </div>
 
-        <button className="outline-button">
-          <Clock size={15} /> Legal Workspace
+        <button type="button" className="outline-button" onClick={() => openPage("Constitution Library")}>
+          <BookOpen size={15} /> Constitution Library
         </button>
       </section>
 
@@ -813,14 +910,20 @@ function App() {
           </div>
 
           {categories.map((item) => (
-            <div className="activity-row" key={item}>
+            <button
+              type="button"
+              className="activity-row"
+              key={item}
+              onClick={() => openCategory(item)}
+              style={{ width: "100%", border: 0, background: "#fff", textAlign: "left", cursor: "pointer" }}
+            >
               <div className="activity-icon"><ShieldCheck size={18} /></div>
               <div className="activity-info">
                 <strong>{item}</strong>
-                <small>Legal issue category</small>
+                <small>Open rights guide and official sources</small>
               </div>
-              <CheckCircle2 size={17} color="#16a34a" />
-            </div>
+              <ChevronRight size={17} color="#7959c7" />
+            </button>
           ))}
         </div>
 
@@ -1155,7 +1258,16 @@ function App() {
       </div>
 
       <div
+        role="button"
+        tabIndex={0}
+        aria-label="Choose a PDF or image to upload"
         onClick={() => fileInputRef.current?.click()}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            fileInputRef.current?.click();
+          }
+        }}
         style={{
           border: "2px dashed #a78bfa",
           background: "#faf8ff",
@@ -1175,14 +1287,14 @@ function App() {
           Maximum file size: 10 MB
         </p>
 
-        <input
-          ref={fileInputRef}
-          type="file"
-          accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
-          onChange={handleFileSelect}
-          style={{ display: "none" }}
-        />
       </div>
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
+        onChange={handleFileSelect}
+        style={{ display: "none" }}
+      />
 
       {selectedFile && (
         <div
@@ -1496,6 +1608,91 @@ function App() {
     </div>
   );
 
+  const renderCategoryPage = () => {
+    const details = categoryDetails[selectedCategory];
+    if (!details) {
+      return <div className="content-card">Select a legal category from the Dashboard.</div>;
+    }
+
+    return (
+      <div className="content-card" style={{ padding: 24 }}>
+        <div className="eyebrow"><ShieldCheck size={15} /> LEGAL RIGHTS GUIDE</div>
+        <h2 style={{ fontSize: 23, marginBottom: 12 }}>{selectedCategory}</h2>
+        <p style={{ color: "#64748b", lineHeight: 1.8 }}>{details.description}</p>
+        <div style={cardStyle}>
+          <h3 style={sectionTitleStyle}>Practical starting points</h3>
+          {details.points.map((point, index) => (
+            <div style={itemStyle} key={index}>{index + 1}. {point}</div>
+          ))}
+        </div>
+        <div style={cardStyle}>
+          <h3 style={sectionTitleStyle}>Official information</h3>
+          <a href={details.url} target="_blank" rel="noreferrer" style={linkStyle}>
+            Open official source <ExternalLink size={14} />
+          </a>
+        </div>
+        <button
+          type="button"
+          className="primary-button"
+          onClick={() => {
+            setQuestion(`Please explain my rights and possible next steps related to ${selectedCategory}.`);
+            openPage("AI Legal Assistant");
+          }}
+        >
+          Ask AI about this category <ArrowUpRight size={16} />
+        </button>
+        <button
+          type="button"
+          className="outline-button"
+          style={{ marginTop: 12 }}
+          onClick={() => openPage("Dashboard")}
+        >
+          Back to Dashboard
+        </button>
+        <p className="disclaimer">This is general legal information, not a legal opinion. Check the current law and official source for your situation.</p>
+      </div>
+    );
+  };
+
+  const renderConstitutionLibrary = () => (
+    <div className="page-container subpage">
+      <div className="eyebrow"><BookOpen size={15} /> CONSTITUTION READER</div>
+      <h1>Constitution of India</h1>
+      <p className="subpage-description">
+        Read short, plain-language introductions to selected constitutional provisions. Use the official text for exact wording.
+      </p>
+      <div className="content-card" style={{ padding: 22, marginBottom: 18 }}>
+        <h2 style={{ fontSize: 18, marginBottom: 9 }}>Official Constitution text</h2>
+        <p style={{ color: "#64748b", lineHeight: 1.7, marginBottom: 14 }}>
+          The summaries below are learning notes, not a substitute for the Constitution's official text.
+        </p>
+        <a href="https://legislative.gov.in/constitution-of-india/" target="_blank" rel="noreferrer" style={linkStyle}>
+          Read / download from Legislative Department <ExternalLink size={14} />
+        </a>
+        <span style={{ margin: "0 10px", color: "#94a3b8" }}>·</span>
+        <a href="https://www.indiacode.nic.in/" target="_blank" rel="noreferrer" style={linkStyle}>
+          India Code <ExternalLink size={14} />
+        </a>
+      </div>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: 15 }}>
+        {constitutionSections.map((section) => (
+          <article className="content-card" key={section.title}>
+            <span style={{ color: "#7959c7", fontSize: 11, fontWeight: 700 }}>{section.part}</span>
+            <h3 style={{ margin: "9px 0", fontSize: 16 }}>{section.title}</h3>
+            <p style={{ color: "#64748b", fontSize: 13, lineHeight: 1.75 }}>{section.summary}</p>
+            {section.note && <p style={{ color: "#92400e", fontSize: 12, marginTop: 10 }}>{section.note}</p>}
+          </article>
+        ))}
+      </div>
+      <div className="content-card" style={{ padding: 20, marginTop: 18 }}>
+        <h3 style={{ marginBottom: 8 }}>How to use this library</h3>
+        <p style={{ color: "#64748b", lineHeight: 1.7, fontSize: 13 }}>
+          Select a provision, understand its basic purpose, then open the official Constitution to read the exact text, provisos and amendments. Court interpretations may affect how a provision applies.
+        </p>
+      </div>
+    </div>
+  );
+
   // MAIN APP
   if (!user) return renderAuth();
 
@@ -1593,15 +1790,76 @@ function App() {
             <strong>{active}</strong>
           </div>
 
-          <div className="top-actions">
+          <div className="top-actions" style={{ position: "relative" }}>
             <span className="secure-label">
               <ShieldCheck size={15} /> Secure Workspace
             </span>
-            <button className="notification">
-              <Bell size={19} />
-            </button>
-            <div className="top-avatar">
-              {(user.name || user.username || "U").charAt(0).toUpperCase()}
+            <div style={{ position: "relative" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 7, border: "1px solid #e2e8f0", borderRadius: 9, padding: "7px 9px", background: "#fff" }}>
+                <Search size={16} color="#64748b" />
+                <input
+                  aria-label="Search legal categories and resources"
+                  value={globalSearch}
+                  onChange={(e) => setGlobalSearch(e.target.value)}
+                  placeholder="Search rights, laws..."
+                  style={{ width: 150, border: 0, outline: 0, fontSize: 11, minWidth: 0 }}
+                />
+                {globalSearch && (
+                  <button type="button" onClick={() => setGlobalSearch("")} style={{ border: 0, background: "transparent", color: "#64748b" }} aria-label="Clear search">
+                    <X size={14} />
+                  </button>
+                )}
+              </div>
+              {globalSearch.trim() && (
+                <div style={{ position: "absolute", right: 0, top: "calc(100% + 8px)", width: 290, maxHeight: 330, overflowY: "auto", zIndex: 20, background: "#fff", border: "1px solid #e2e8f0", borderRadius: 11, boxShadow: "0 12px 30px #17203320", padding: 10 }}>
+                  <strong style={{ fontSize: 11, color: "#64748b" }}>LEGAL CATEGORIES</strong>
+                  {matchingCategories.map((name) => (
+                    <button type="button" key={name} onClick={() => openCategory(name)} style={{ display: "block", width: "100%", textAlign: "left", padding: 9, border: 0, borderRadius: 7, background: "#fff", color: "#263149", cursor: "pointer" }}>
+                      {name}
+                    </button>
+                  ))}
+                  <strong style={{ display: "block", fontSize: 11, color: "#64748b", marginTop: 8 }}>CONSTITUTION</strong>
+                  {matchingConstitutionSections.map((section) => (
+                    <button type="button" key={section.title} onClick={() => openPage("Constitution Library")} style={{ display: "block", width: "100%", textAlign: "left", padding: 9, border: 0, borderRadius: 7, background: "#fff", color: "#263149", cursor: "pointer", fontSize: 12 }}>
+                      {section.title}
+                    </button>
+                  ))}
+                  <strong style={{ display: "block", fontSize: 11, color: "#64748b", marginTop: 8 }}>OFFICIAL RESOURCES</strong>
+                  {matchingResources.map((resource) => (
+                    <a key={resource.name} href={resource.url} target="_blank" rel="noreferrer" style={{ display: "block", padding: 9, color: "#6549b7", fontSize: 12 }}>
+                      {resource.name}
+                    </a>
+                  ))}
+                  {!matchingCategories.length && !matchingResources.length && !matchingConstitutionSections.length && (
+                    <p style={{ padding: 9, fontSize: 12, color: "#64748b" }}>No matches. Try another keyword.</p>
+                  )}
+                </div>
+              )}
+            </div>
+            <div style={{ position: "relative" }}>
+              <button type="button" className="notification" onClick={() => { setNotificationOpen(!notificationOpen); setProfileOpen(false); }} aria-label="Notifications">
+                <Bell size={19} />
+              </button>
+              {notificationOpen && (
+                <div style={{ position: "absolute", right: 0, top: 30, width: 220, zIndex: 20, background: "#fff", border: "1px solid #e2e8f0", borderRadius: 10, padding: 14, boxShadow: "0 12px 30px #17203320" }}>
+                  <strong style={{ fontSize: 12 }}>Notifications</strong>
+                  <p style={{ fontSize: 11, color: "#64748b", marginTop: 8 }}>You are all caught up. There are no new notifications.</p>
+                </div>
+              )}
+            </div>
+            <div style={{ position: "relative" }}>
+              <button type="button" className="top-avatar" onClick={() => { setProfileOpen(!profileOpen); setNotificationOpen(false); }} aria-label="Open profile menu">
+                {(user.name || user.username || "U").charAt(0).toUpperCase()}
+              </button>
+              {profileOpen && (
+                <div style={{ position: "absolute", right: 0, top: 42, width: 190, zIndex: 20, background: "#fff", border: "1px solid #e2e8f0", borderRadius: 10, padding: 13, boxShadow: "0 12px 30px #17203320" }}>
+                  <strong style={{ fontSize: 12, color: "#263149" }}>{user.name || user.username}</strong>
+                  <p style={{ fontSize: 10, color: "#64748b", margin: "5px 0 12px" }}>@{user.username || "user"}</p>
+                  <button type="button" onClick={handleLogout} style={{ border: 0, background: "#fff1f2", color: "#be123c", borderRadius: 7, padding: "8px 10px", width: "100%", textAlign: "left", cursor: "pointer" }}>
+                    <LogOut size={14} style={{ verticalAlign: "middle", marginRight: 7 }} /> Logout
+                  </button>
+                </div>
+              )}
             </div>
           </div>
         </header>
@@ -1659,6 +1917,17 @@ function App() {
             {renderLegalAid()}
           </div>
         )}
+
+        {active === "Legal Category" && (
+          <div className="page-container subpage">
+            <div className="eyebrow"><ShieldCheck size={14} /> RIGHTS AND LEGAL INFORMATION</div>
+            <h1>{selectedCategory}</h1>
+            <p className="subpage-description">Understand the topic and find relevant official information.</p>
+            {renderCategoryPage()}
+          </div>
+        )}
+
+        {active === "Constitution Library" && renderConstitutionLibrary()}
 
         {active === "Document Analyzer" && (
           <div className="page-container subpage">
