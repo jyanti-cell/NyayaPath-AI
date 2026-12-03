@@ -831,3 +831,101 @@ footer {
     font-size: 25px;
   }
 }
+
+/* ================= LOGIN / SIGNUP PAGE ================= */
+
+.auth-page {
+  min-height: 100vh;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 25px;
+  background: linear-gradient(135deg, #171638, #51419a, #8068c9);
+}
+
+.auth-card {
+  width: 100%;
+  max-width: 430px;
+  background: #ffffff;
+  padding: 38px;
+  border-radius: 20px;
+  box-shadow: 0 20px 60px #10102b45;
+}
+
+.auth-card h1 {
+  color: #20203d;
+  font-size: 27px;
+  font-weight: 800;
+  margin-bottom: 9px;
+}
+
+.auth-card p {
+  color: #8990a3;
+  font-size: 13px;
+  line-height: 1.6;
+  margin-bottom: 25px;
+}
+
+.auth-card label {
+  display: block;
+  color: #30364b;
+  font-size: 12px;
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+
+.auth-card input {
+  width: 100%;
+  height: 47px;
+  border: 1px solid #e1e4ed;
+  border-radius: 9px;
+  padding: 0 13px;
+  margin-bottom: 18px;
+  outline: none;
+  font-size: 13px;
+  background: #fafaff;
+}
+
+.auth-card input:focus {
+  border-color: #7657c5;
+  box-shadow: 0 0 0 3px #7657c51a;
+}
+
+.auth-card button {
+  width: 100%;
+  min-height: 47px;
+  border: 0;
+  border-radius: 9px;
+  background: #6449b5;
+  color: white;
+  font-size: 13px;
+  font-weight: 700;
+  margin-top: 8px;
+}
+
+.auth-card button:hover {
+  background: #4e369b;
+}
+
+.auth-card a,
+.auth-card .auth-switch {
+  color: #7051bd;
+  cursor: pointer;
+  font-size: 12px;
+}
+
+@media (max-width: 480px) {
+  .auth-page {
+    padding: 16px;
+  }
+
+  .auth-card {
+    padding: 27px 21px;
+    border-radius: 15px;
+  }
+
+  .auth-card h1 {
+    font-size: 23px;
+  }
+}
